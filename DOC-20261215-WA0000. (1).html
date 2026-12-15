@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Megala's To-Do List</title>
+<style>
+  :root {
+    --bg: #eef2f9;
+    --surface: #ffffff;
+    --text: #14213d;
+    --muted: #64708a;
+    --line: #dbe2ef;
+    --accent: #1d4ed8;
+    --accent-soft: #e6edff;
+    --danger: #d62839;
+    --done: #12a56a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1424;
+      --surface: #172038;
+      --text: #e8edf9;
+      --muted: #94a0bd;
+      --line: #2a3555;
+      --accent: #6d9bff;
+      --accent-soft: #1f2d52;
+      --danger: #ff6b78;
+      --done: #3ddc97;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 24px 16px;
+  }
+  .app {
+    width: 100%;
+    max-width: 520px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 24px 20px;
+    align-self: flex-start;
+  }
+  h1 { margin: 0 0 4px; font-size: 1.6rem; }
+  .sub { margin: 0 0 20px; color: var(--muted); font-size: .95rem; }
+  form { display: flex; gap: 8px; }
+  input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    padding: 12px 14px;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  button {
+    font: inherit;
+    cursor: pointer;
+    border: 0;
+    border-radius: 10px;
+    padding: 10px 14px;
+  }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .add { background: var(--accent); color: #fff; font-weight: 600; }
+  .filters { display: flex; gap: 6px; margin: 18px 0 10px; }
+  .filters button {
+    flex: 1;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    padding: 8px;
+  }
+  .filters button.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 4px;
+    border-bottom: 1px solid var(--line);
+  }
+  li input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--done); flex: none; }
+  .label { flex: 1; word-break: break-word; }
+  li.completed .label { text-decoration: line-through; color: var(--muted); }
+  .edit-input { flex: 1; min-width: 0; }
+  .icon-btn { background: transparent; color: var(--muted); padding: 6px 8px; font-size: .9rem; }
+  .icon-btn[data-action="delete"] { color: var(--danger); }
+  .empty { text-align: center; color: var(--muted); padding: 28px 0; }
+  .footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 14px;
+    color: var(--muted);
+    font-size: .9rem;
+  }
+  .clear { background: transparent; color: var(--danger); padding: 6px 8px; }
+  @media (prefers-reduced-motion: no-preference) {
+    button { transition: background .15s; }
+  }
+</style>
+</head>
+<body>
+  <main class="app">
+    <h1>Megala's Tasks</h1>
+    <p class="sub">Add, edit and finish tasks. Everything is saved in your browser.</p>
+
+    <form id="task-form" autocomplete="off">
+      <input type="text" id="task-input" placeholder="What needs to be done?" aria-label="New task" required>
+      <button type="submit" class="add">Add task</button>
+    </form>
+
+    <div class="filters" id="filters" role="group" aria-label="Filter tasks">
+      <button type="button" data-filter="all" class="active">All</button>
+      <button type="button" data-filter="active">Active</button>
+      <button type="button" data-filter="completed">Completed</button>
+    </div>
+
+    <ul id="task-list"></ul>
+
+    <div class="footer">
+      <span id="count"></span><span>Made by Megala</span>
+      <button type="button" class="clear" id="clear-completed">Clear completed</button>
+    </div>
+  </main>
+
+<script>
+  const STORAGE_KEY = "todo.tasks.v1";
+
+  // ---- State ----
+  const state = {
+    tasks: load(),
+    filter: "all",
+    editingId: null
+  };
+
+  // ---- Persistence (localStorage) ----
+  function load() {
+    try {
+      const data = JSON.parse(window.localStorage.getItem(STORAGE_KEY));
+      return Array.isArray(data) ? data : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function save() {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.tasks));
+    } catch (e) {
+      console.error("Could not save tasks", e);
+    }
+  }
+
+  // ---- DOM refs ----
+  const form = document.getElementById("task-form");
+  const input = document.getElementById("task-input");
+  const list = document.getElementById("task-list");
+  const filters = document.getElementById("filters");
+  const count = document.getElementById("count");
+  const clearBtn = document.getElementById("clear-completed");
+
+  // ---- CRUD ----
+  function addTask(text) {
+    state.tasks.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text, completed: false });
+    commit();
+  }
+  function toggleTask(id) {
+    const t = state.tasks.find(t => t.id === id);
+    if (t) t.completed = !t.completed;
+    commit();
+  }
+  function updateTask(id, text) {
+    const t = state.tasks.find(t => t.id === id);
+    if (t && text.trim()) t.text = text.trim();
+    state.editingId = null;
+    commit();
+  }
+  function deleteTask(id) {
+    state.tasks = state.tasks.filter(t => t.id !== id);
+    commit();
+  }
+  function commit() {
+    save();
+    render();
+  }
+
+  // ---- Render (creates DOM elements dynamically) ----
+  function render() {
+    list.innerHTML = "";
+    const visible = state.tasks.filter(t =>
+      state.filter === "all" ? true :
+      state.filter === "active" ? !t.completed : t.completed
+    );
+
+    if (!visible.length) {
+      const empty = document.createElement("li");
+      empty.className = "empty";
+      empty.textContent = state.tasks.length
+        ? "No " + state.filter + " tasks."
+        : "No tasks yet. Add your first one above.";
+      list.appendChild(empty);
+    }
+
+    visible.forEach(task => {
+      const li = document.createElement("li");
+      li.dataset.id = task.id;
+      if (task.completed) li.classList.add("completed");
+
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = task.completed;
+      cb.dataset.action = "toggle";
+      cb.setAttribute("aria-label", "Mark complete");
+      li.appendChild(cb);
+
+      if (state.editingId === task.id) {
+        const edit = document.createElement("input");
+        edit.type = "text";
+        edit.className = "edit-input";
+        edit.value = task.text;
+        edit.dataset.role = "edit";
+        li.appendChild(edit);
+
+        li.appendChild(makeBtn("Save", "save"));
+        li.appendChild(makeBtn("Cancel", "cancel"));
+        list.appendChild(li);
+        edit.focus();
+        edit.setSelectionRange(edit.value.length, edit.value.length);
+        return;
+      }
+
+      const label = document.createElement("span");
+      label.className = "label";
+      label.textContent = task.text;
+      li.appendChild(label);
+      li.appendChild(makeBtn("Edit", "edit"));
+      li.appendChild(makeBtn("Delete", "delete"));
+      list.appendChild(li);
+    });
+
+    const left = state.tasks.filter(t => !t.completed).length;
+    count.textContent = left + (left === 1 ? " task left" : " tasks left");
+    clearBtn.hidden = !state.tasks.some(t => t.completed);
+
+    filters.querySelectorAll("button").forEach(b =>
+      b.classList.toggle("active", b.dataset.filter === state.filter)
+    );
+  }
+
+  function makeBtn(label, action) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "icon-btn";
+    b.dataset.action = action;
+    b.textContent = label;
+    return b;
+  }
+
+  // ---- Events ----
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    addTask(text);
+    input.value = "";
+    input.focus();
+  });
+
+  // Delegated listener: one handler for every task row
+  list.addEventListener("click", e => {
+    const btn = e.target.closest("[data-action]");
+    const li = e.target.closest("li[data-id]");
+    if (!btn || !li) return;
+    const id = li.dataset.id;
+
+    switch (btn.dataset.action) {
+      case "toggle": toggleTask(id); break;
+      case "delete": deleteTask(id); break;
+      case "edit":   state.editingId = id; render(); break;
+      case "cancel": state.editingId = null; render(); break;
+      case "save":   updateTask(id, li.querySelector("[data-role='edit']").value); break;
+    }
+  });
+
+  list.addEventListener("keydown", e => {
+    if (e.target.dataset.role !== "edit") return;
+    const id = e.target.closest("li").dataset.id;
+    if (e.key === "Enter") updateTask(id, e.target.value);
+    if (e.key === "Escape") { state.editingId = null; render(); }
+  });
+
+  filters.addEventListener("click", e => {
+    const btn = e.target.closest("[data-filter]");
+    if (!btn) return;
+    state.filter = btn.dataset.filter;
+    render();
+  });
+
+  clearBtn.addEventListener("click", () => {
+    state.tasks = state.tasks.filter(t => !t.completed);
+    commit();
+  });
+
+  render();
+</script>
+</body>
+</html>
